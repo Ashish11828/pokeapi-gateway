@@ -131,7 +131,49 @@ test('GET /pokemon-info returns 404 when PokeAPI returns 404', async () => {
   assert.deepEqual(JSON.parse(res.body), { error: 'Pokemon not found' });
 });
 
-test('GET /pokemon-info returns 502 on upstream 500 error', async () => {
+test('GET /pokemon-info retries once on transient 503 and succeeds', async () => {
+  clearCache();
+  let calls = 0;
+  const mockFetch = async () => {
+    calls += 1;
+    if (calls === 1) {
+      return { ok: false, status: 503 };
+    }
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          name: 'pikachu',
+          height: 4,
+          weight: 60,
+          types: [{ slot: 1, type: { name: 'electric' } }],
+          abilities: [{ slot: 1, ability: { name: 'static' } }],
+        };
+      },
+    };
+  };
+
+  const res = createMockRes();
+  await handlePokemonInfo(
+    { method: 'GET', url: '/api/pokemon-info', query: { name: 'pikachu' } },
+    res,
+    { fetchImpl: mockFetch, retryDelayMs: 0 }
+  );
+
+  assert.equal(calls, 2);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.headers['Content-Type'], 'application/json');
+  assert.deepEqual(JSON.parse(res.body), {
+    name: 'pikachu',
+    type: 'electric',
+    height: 4,
+    weight: 60,
+    first_ability: 'static',
+  });
+});
+
+test('GET /pokemon-info returns 502 on persistent upstream 500 error', async () => {
   clearCache();
   const mockFetch = async () => ({ ok: false, status: 500 });
   const res = createMockRes();
@@ -139,7 +181,7 @@ test('GET /pokemon-info returns 502 on upstream 500 error', async () => {
   await handlePokemonInfo(
     { method: 'GET', url: '/pokemon-info?name=pikachu' },
     res,
-    { fetchImpl: mockFetch }
+    { fetchImpl: mockFetch, retryDelayMs: 0 }
   );
 
   assert.equal(res.statusCode, 502);
@@ -161,7 +203,7 @@ test('GET /pokemon-info returns 504 on upstream timeout', async () => {
   await handlePokemonInfo(
     { method: 'GET', url: '/pokemon-info?name=slowpoke' },
     res,
-    { fetchImpl: mockFetch, timeoutMs: 25 }
+    { fetchImpl: mockFetch, timeoutMs: 25, retries: 0 }
   );
 
   assert.equal(res.statusCode, 504);
@@ -176,7 +218,7 @@ test('Unknown route returns 404 JSON', async () => {
   assert.deepEqual(JSON.parse(res.body), { error: 'Not found' });
 });
 
-test('Live HTTP integration test against PokeAPI (ditto + 404)', async () => {
+test('Live HTTP integration test against PokeAPI (ditto, charizard, 404, 400, 405)', async () => {
   clearCache();
   const server = http.createServer((req, res) => {
     routeRequest(req, res);
@@ -203,6 +245,17 @@ test('Live HTTP integration test against PokeAPI (ditto + 404)', async () => {
       first_ability: 'limber',
     });
 
+    const charizardRes = await fetch(`${baseUrl}/pokemon-info?name=Charizard`);
+    assert.equal(charizardRes.status, 200);
+    assert.equal(charizardRes.headers.get('content-type'), 'application/json');
+    assert.deepEqual(await charizardRes.json(), {
+      name: 'charizard',
+      type: 'fire',
+      height: 17,
+      weight: 905,
+      first_ability: 'blaze',
+    });
+
     const missingRes = await fetch(`${baseUrl}/pokemon-info?name=definitely-not-a-pokemon-xyz`);
     assert.equal(missingRes.status, 404);
     assert.equal(missingRes.headers.get('content-type'), 'application/json');
@@ -215,6 +268,10 @@ test('Live HTTP integration test against PokeAPI (ditto + 404)', async () => {
     const methodNotAllowedRes = await fetch(`${baseUrl}/health`, { method: 'POST' });
     assert.equal(methodNotAllowedRes.status, 405);
     assert.equal(methodNotAllowedRes.headers.get('content-type'), 'application/json');
+
+    const methodNotAllowedPokemon = await fetch(`${baseUrl}/pokemon-info?name=ditto`, { method: 'PUT' });
+    assert.equal(methodNotAllowedPokemon.status, 405);
+    assert.equal(methodNotAllowedPokemon.headers.get('content-type'), 'application/json');
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

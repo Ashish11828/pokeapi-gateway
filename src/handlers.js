@@ -1,5 +1,7 @@
 const POKEAPI_BASE_URL = 'https://pokeapi.co/api/v2/pokemon';
-const UPSTREAM_TIMEOUT_MS = 8000;
+const UPSTREAM_TIMEOUT_MS = 4000;
+const MAX_UPSTREAM_RETRIES = 1;
+const RETRY_DELAY_MS = 200;
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 500;
 const MAX_NAME_LENGTH = 100;
@@ -88,6 +90,45 @@ function formatPokemonData(data) {
   };
 }
 
+async function fetchPokemonUpstream(url, { fetchImpl, timeoutMs, retries, retryDelayMs }) {
+  let lastError = null;
+  let lastResponse = null;
+
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetchImpl(url, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': 'pokeapi-gateway/1.0',
+        },
+        signal: controller.signal,
+      });
+
+      if (response.status < 500 || attempt === retries) {
+        return response;
+      }
+      lastResponse = response;
+    } catch (err) {
+      lastError = err;
+      if (attempt === retries) {
+        throw err;
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (retryDelayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+    }
+  }
+
+  if (lastResponse) return lastResponse;
+  throw lastError;
+}
+
 export function handleHealth(req, res) {
   if (req.method === 'OPTIONS') {
     return handleCorsPreflight(res);
@@ -119,7 +160,16 @@ export function handleNotFound(_req, res) {
   return sendJson(res, 404, { error: 'Not found' });
 }
 
-export async function handlePokemonInfo(req, res, { fetchImpl = globalThis.fetch, timeoutMs = UPSTREAM_TIMEOUT_MS } = {}) {
+export async function handlePokemonInfo(
+  req,
+  res,
+  {
+    fetchImpl = globalThis.fetch,
+    timeoutMs = UPSTREAM_TIMEOUT_MS,
+    retries = MAX_UPSTREAM_RETRIES,
+    retryDelayMs = RETRY_DELAY_MS,
+  } = {}
+) {
   if (req.method === 'OPTIONS') {
     return handleCorsPreflight(res);
   }
@@ -142,15 +192,13 @@ export async function handlePokemonInfo(req, res, { fetchImpl = globalThis.fetch
     return sendJson(res, 200, cached);
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-
   try {
     const upstreamUrl = `${POKEAPI_BASE_URL}/${encodeURIComponent(normalizedName)}`;
-    const upstreamResponse = await fetchImpl(upstreamUrl, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      signal: controller.signal,
+    const upstreamResponse = await fetchPokemonUpstream(upstreamUrl, {
+      fetchImpl,
+      timeoutMs,
+      retries,
+      retryDelayMs,
     });
 
     if (upstreamResponse.status === 404) {
@@ -183,8 +231,6 @@ export async function handlePokemonInfo(req, res, { fetchImpl = globalThis.fetch
       return sendJson(res, 504, { error: 'Upstream PokeAPI request timed out' });
     }
     return sendJson(res, 502, { error: 'Failed to reach PokeAPI' });
-  } finally {
-    clearTimeout(timer);
   }
 }
 
