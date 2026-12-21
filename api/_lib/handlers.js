@@ -9,10 +9,15 @@ const VALID_NAME_PATTERN = /^[a-z][a-z0-9-]*$/;
 
 const pokemonCache = new Map();
 
+/**
+ * Send a JSON HTTP response with consistent security, CORS, and caching headers.
+ */
 export function sendJson(res, statusCode, payload, extraHeaders = {}) {
   const body = JSON.stringify(payload);
   res.writeHead(statusCode, {
     'Content-Type': 'application/json',
+    'Content-Length': Buffer.byteLength(body),
+    'X-Content-Type-Options': 'nosniff',
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type',
@@ -32,6 +37,9 @@ function handleCorsPreflight(res) {
   res.end();
 }
 
+/**
+ * Clear the in-memory Pokemon response cache (primarily used in tests).
+ */
 export function clearCache() {
   pokemonCache.clear();
 }
@@ -43,11 +51,16 @@ function getCachedPokemon(key) {
     pokemonCache.delete(key);
     return null;
   }
+  // Refresh insertion order for lightweight LRU eviction
+  pokemonCache.delete(key);
+  pokemonCache.set(key, entry);
   return entry.data;
 }
 
 function setCachedPokemon(key, data) {
-  if (pokemonCache.size >= MAX_CACHE_ENTRIES) {
+  if (pokemonCache.has(key)) {
+    pokemonCache.delete(key);
+  } else if (pokemonCache.size >= MAX_CACHE_ENTRIES) {
     const oldestKey = pokemonCache.keys().next().value;
     if (oldestKey !== undefined) {
       pokemonCache.delete(oldestKey);
@@ -129,6 +142,20 @@ async function fetchPokemonUpstream(url, { fetchImpl, timeoutMs, retries, retryD
   throw lastError;
 }
 
+async function parseUpstreamJson(response) {
+  if (typeof response.text === 'function') {
+    const rawText = await response.text();
+    if (!rawText || rawText.trim().length === 0) {
+      throw new Error('EMPTY_BODY');
+    }
+    return JSON.parse(rawText);
+  }
+  return response.json();
+}
+
+/**
+ * GET /health - Service health check endpoint.
+ */
 export function handleHealth(req, res) {
   if (req.method === 'OPTIONS') {
     return handleCorsPreflight(res);
@@ -139,6 +166,9 @@ export function handleHealth(req, res) {
   return sendJson(res, 200, { status: 'ok' });
 }
 
+/**
+ * GET / - Service discovery metadata endpoint.
+ */
 export function handleRoot(req, res) {
   if (req.method === 'OPTIONS') {
     return handleCorsPreflight(res);
@@ -156,10 +186,16 @@ export function handleRoot(req, res) {
   });
 }
 
+/**
+ * Catch-all handler for unknown routes.
+ */
 export function handleNotFound(_req, res) {
   return sendJson(res, 404, { error: 'Not found' });
 }
 
+/**
+ * GET /pokemon-info?name={pokemon_name} - Simplified gateway to PokéAPI.
+ */
 export async function handlePokemonInfo(
   req,
   res,
@@ -214,7 +250,7 @@ export async function handlePokemonInfo(
 
     let data;
     try {
-      data = await upstreamResponse.json();
+      data = await parseUpstreamJson(upstreamResponse);
     } catch {
       return sendJson(res, 502, { error: 'Invalid response received from PokeAPI' });
     }
@@ -234,6 +270,9 @@ export async function handlePokemonInfo(
   }
 }
 
+/**
+ * Route an incoming Node.js HTTP request to the matching endpoint handler.
+ */
 export async function routeRequest(req, res, options) {
   let pathname = '/';
   try {

@@ -226,6 +226,93 @@ test('GET /pokemon-info returns 504 on upstream timeout', async () => {
   assert.equal(res.headers['Content-Type'], 'application/json');
 });
 
+test('GET /pokemon-info returns 502 on malformed upstream JSON', async () => {
+  clearCache();
+  const mockFetch = async () => ({
+    ok: true,
+    status: 200,
+    async text() {
+      return '{not valid json';
+    },
+  });
+  const res = createMockRes();
+  await handlePokemonInfo(
+    { method: 'GET', url: '/pokemon-info?name=ditto' },
+    res,
+    { fetchImpl: mockFetch, retries: 0 }
+  );
+
+  assert.equal(res.statusCode, 502);
+  assert.equal(res.headers['Content-Type'], 'application/json');
+  assert.deepEqual(JSON.parse(res.body), { error: 'Invalid response received from PokeAPI' });
+});
+
+test('GET /pokemon-info returns 502 on empty upstream response body', async () => {
+  clearCache();
+  const mockFetch = async () => ({
+    ok: true,
+    status: 200,
+    async text() {
+      return '   ';
+    },
+  });
+  const res = createMockRes();
+  await handlePokemonInfo(
+    { method: 'GET', url: '/pokemon-info?name=ditto' },
+    res,
+    { fetchImpl: mockFetch, retries: 0 }
+  );
+
+  assert.equal(res.statusCode, 502);
+  assert.equal(res.headers['Content-Type'], 'application/json');
+  assert.deepEqual(JSON.parse(res.body), { error: 'Invalid response received from PokeAPI' });
+});
+
+test('GET /pokemon-info caches successful lookup and avoids duplicate upstream calls', async () => {
+  clearCache();
+  let calls = 0;
+  const mockFetch = async () => {
+    calls += 1;
+    return {
+      ok: true,
+      status: 200,
+      async text() {
+        return JSON.stringify({
+          name: 'eevee',
+          height: 3,
+          weight: 65,
+          types: [{ slot: 1, type: { name: 'normal' } }],
+          abilities: [{ slot: 1, ability: { name: 'run-away' } }],
+        });
+      },
+    };
+  };
+
+  const res1 = createMockRes();
+  await handlePokemonInfo({ method: 'GET', url: '/pokemon-info?name=eevee' }, res1, { fetchImpl: mockFetch });
+  const res2 = createMockRes();
+  await handlePokemonInfo({ method: 'GET', url: '/pokemon-info?name=eevee' }, res2, { fetchImpl: mockFetch });
+
+  assert.equal(calls, 1);
+  assert.equal(res1.statusCode, 200);
+  assert.equal(res2.statusCode, 200);
+  assert.equal(res2.headers['X-Content-Type-Options'], 'nosniff');
+  assert.deepEqual(JSON.parse(res2.body), {
+    name: 'eevee',
+    type: 'normal',
+    height: 3,
+    weight: 65,
+    first_ability: 'run-away',
+  });
+});
+
+test('OPTIONS preflight returns 204 with CORS headers', () => {
+  const res = createMockRes();
+  handleHealth({ method: 'OPTIONS', url: '/health' }, res);
+  assert.equal(res.statusCode, 204);
+  assert.equal(res.headers['Access-Control-Allow-Origin'], '*');
+});
+
 test('Unknown route returns 404 JSON', async () => {
   const res = createMockRes();
   await routeRequest({ method: 'GET', url: '/unknown-endpoint' }, res);

@@ -1,14 +1,16 @@
 {
   "name": "pokeapi-gateway",
   "version": "1.0.0",
-  "description": "Lightweight REST API microservice acting as a simplified gateway to PokeAPI.",
+  "description": "Lightweight, zero-dependency REST API microservice acting as a simplified gateway to PokeAPI.",
+  "license": "MIT",
   "type": "module",
   "main": "server.js",
   "engines": {
-    "node": ">=20.0.0"
+    "node": "22.x"
   },
   "scripts": {
     "start": "node server.js",
+    "check": "node --check server.js src/handlers.js api/_lib/handlers.js api/health.js api/pokemon-info.js api/root.js api/not-found.js api/api/health.js api/api/pokemon-info.js api/api/root.js api/api/not-found.js",
     "test": "node --test test/handlers.test.js"
   }
 }
