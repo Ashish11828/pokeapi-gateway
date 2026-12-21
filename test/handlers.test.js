@@ -73,7 +73,23 @@ test('GET /pokemon-info with invalid characters returns 400 Bad Request', async 
   assert.deepEqual(JSON.parse(res.body), { error: 'Invalid pokemon name' });
 });
 
-test('GET /pokemon-info returns formatted Pokemon JSON and normalizes case', async () => {
+test('GET /pokemon-info with numeric ID returns 400 Bad Request', async () => {
+  const res = createMockRes();
+  await handlePokemonInfo({ method: 'GET', url: '/pokemon-info?name=123' }, res);
+  assert.equal(res.statusCode, 400);
+  assert.equal(res.headers['Content-Type'], 'application/json');
+  assert.deepEqual(JSON.parse(res.body), { error: 'Invalid pokemon name' });
+});
+
+test('GET /pokemon-info with uppercase name returns 400 Bad Request', async () => {
+  const res = createMockRes();
+  await handlePokemonInfo({ method: 'GET', url: '/pokemon-info?name=PIKACHU' }, res);
+  assert.equal(res.statusCode, 400);
+  assert.equal(res.headers['Content-Type'], 'application/json');
+  assert.deepEqual(JSON.parse(res.body), { error: 'Invalid pokemon name' });
+});
+
+test('GET /pokemon-info returns formatted Pokemon JSON', async () => {
   clearCache();
   let requestedUrl = '';
   const mockFetch = async (url) => {
@@ -98,7 +114,7 @@ test('GET /pokemon-info returns formatted Pokemon JSON and normalizes case', asy
 
   const res = createMockRes();
   await handlePokemonInfo(
-    { method: 'GET', url: '/pokemon-info?name=DiTtO' },
+    { method: 'GET', url: '/pokemon-info?name=ditto' },
     res,
     { fetchImpl: mockFetch }
   );
@@ -245,7 +261,7 @@ test('Live HTTP integration test against PokeAPI (ditto, charizard, 404, 400, 40
       first_ability: 'limber',
     });
 
-    const charizardRes = await fetch(`${baseUrl}/pokemon-info?name=Charizard`);
+    const charizardRes = await fetch(`${baseUrl}/pokemon-info?name=charizard`);
     assert.equal(charizardRes.status, 200);
     assert.equal(charizardRes.headers.get('content-type'), 'application/json');
     assert.deepEqual(await charizardRes.json(), {
@@ -255,6 +271,14 @@ test('Live HTTP integration test against PokeAPI (ditto, charizard, 404, 400, 40
       weight: 905,
       first_ability: 'blaze',
     });
+
+    const uppercaseRes = await fetch(`${baseUrl}/pokemon-info?name=PIKACHU`);
+    assert.equal(uppercaseRes.status, 400);
+    assert.equal(uppercaseRes.headers.get('content-type'), 'application/json');
+
+    const numericRes = await fetch(`${baseUrl}/pokemon-info?name=123`);
+    assert.equal(numericRes.status, 400);
+    assert.equal(numericRes.headers.get('content-type'), 'application/json');
 
     const missingRes = await fetch(`${baseUrl}/pokemon-info?name=definitely-not-a-pokemon-xyz`);
     assert.equal(missingRes.status, 404);

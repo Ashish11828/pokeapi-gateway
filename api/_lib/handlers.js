@@ -5,7 +5,7 @@ const RETRY_DELAY_MS = 200;
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 500;
 const MAX_NAME_LENGTH = 100;
-const VALID_NAME_PATTERN = /^[a-z0-9_-]+$/;
+const VALID_NAME_PATTERN = /^[a-z][a-z0-9-]*$/;
 
 const pokemonCache = new Map();
 
@@ -182,18 +182,18 @@ export async function handlePokemonInfo(
     return sendJson(res, 400, { error: 'Missing required query parameter: name' });
   }
 
-  const normalizedName = rawName.trim().toLowerCase();
-  if (normalizedName.length > MAX_NAME_LENGTH || !VALID_NAME_PATTERN.test(normalizedName)) {
+  if (rawName.length > MAX_NAME_LENGTH || !VALID_NAME_PATTERN.test(rawName)) {
     return sendJson(res, 400, { error: 'Invalid pokemon name' });
   }
 
-  const cached = getCachedPokemon(normalizedName);
+  const pokemonName = rawName;
+  const cached = getCachedPokemon(pokemonName);
   if (cached) {
     return sendJson(res, 200, cached);
   }
 
   try {
-    const upstreamUrl = `${POKEAPI_BASE_URL}/${encodeURIComponent(normalizedName)}`;
+    const upstreamUrl = `${POKEAPI_BASE_URL}/${encodeURIComponent(pokemonName)}`;
     const upstreamResponse = await fetchPokemonUpstream(upstreamUrl, {
       fetchImpl,
       timeoutMs,
@@ -224,7 +224,7 @@ export async function handlePokemonInfo(
     }
 
     const formatted = formatPokemonData(data);
-    setCachedPokemon(normalizedName, formatted);
+    setCachedPokemon(pokemonName, formatted);
     return sendJson(res, 200, formatted);
   } catch (err) {
     if (err && (err.name === 'AbortError' || err.name === 'TimeoutError')) {
