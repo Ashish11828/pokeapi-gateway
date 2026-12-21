@@ -1,0 +1,14 @@
+{
+  "name": "pokeapi-gateway",
+  "version": "1.0.0",
+  "description": "Lightweight REST API microservice acting as a simplified gateway to PokeAPI.",
+  "type": "module",
+  "main": "server.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/handlers.test.js"
+  }
+}

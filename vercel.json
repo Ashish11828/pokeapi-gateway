@@ -1,0 +1,11 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    { "source": "/", "destination": "/api/root" },
+    { "source": "/health", "destination": "/api/health" },
+    { "source": "/health/", "destination": "/api/health" },
+    { "source": "/pokemon-info", "destination": "/api/pokemon-info" },
+    { "source": "/pokemon-info/", "destination": "/api/pokemon-info" },
+    { "source": "/(.*)", "destination": "/api/not-found" }
+  ]
+}
